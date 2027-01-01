@@ -48,6 +48,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Random;
 import java.util.Set;
 
 public class MainActivity extends Activity {
@@ -74,8 +75,7 @@ public class MainActivity extends Activity {
     private final TextView[] fieldChips = new TextView[4];
     private boolean onlyFavorites, loaded;
 
-    private final List<QueueItem> queue = new ArrayList<>();
-    private TextView queueChip;
+    private final Random random = new Random();
 
     private EditText search;
     private TextView device, count, sortChip, favChip, empty;
@@ -91,9 +91,8 @@ public class MainActivity extends Activity {
         family = Math.max(0, Math.min(FAMILIES.length - 1, prefs.getInt("family", 0)));
         sort = Math.max(0, Math.min(SORTS_EN.length - 1, prefs.getInt("sort", 0)));
         favorites = new HashSet<>(prefs.getStringSet("fav", Collections.<String>emptySet()));
-        queue.addAll(QueueItem.load(prefs.getString("queue", "[]")));
+        prefs.edit().remove("queue").apply();
         buildUi();
-        updateQueue();
         load(true);
         checkUpdate(false);
     }
@@ -180,10 +179,11 @@ public class MainActivity extends Activity {
         menu.setGravity(Gravity.CENTER);
         menu.setContentDescription(t("Menu", "Menü"));
         menu.setOnClickListener(this::showMenu);
-        queueChip = chip();
-        queueChip.setContentDescription(t("Queue", "Warteschlange"));
-        queueChip.setOnClickListener(v -> showQueue());
-        top.addView(queueChip);
+        TextView dice = chip();
+        dice.setText(t("Random", "Zufall"));
+        dice.setContentDescription(t("Random song", "Zufallssong"));
+        dice.setOnClickListener(v -> randomSong());
+        top.addView(dice);
         top.addView(menu, new LinearLayout.LayoutParams(dp(48), dp(48)));
         root.addView(top);
 
@@ -264,12 +264,11 @@ public class MainActivity extends Activity {
         list.setDividerHeight(dp(6));
         list.setFastScrollEnabled(true);
         list.setAdapter(adapter);
-        list.setOnItemLongClickListener((p, v, pos, id) -> { addToQueue(shown.get(pos)); return true; });
         empty.setOnClickListener(v -> {
             String q = search.getText().toString().trim();
             if (loaded && !q.isEmpty()) searchLyrics(q);
         });
-        list.setOnItemClickListener((p, v, pos, id) -> showSong(shown.get(pos)));
+        list.setOnItemClickListener((p, v, pos, id) -> showSong(shown.get(pos), false));
         root.addView(list, new LinearLayout.LayoutParams(-1, 0, 1));
         setContentView(root);
         list.requestFocus();
@@ -311,7 +310,16 @@ public class MainActivity extends Activity {
         if (onlyFavorites) refresh(); else adapter.notifyDataSetChanged();
     }
 
-    private void showSong(Song s) {
+    /** Zufallssong aus der aktuellen Ansicht: Suche, Suchfeld und Favoriten gelten also mit. */
+    private void randomSong() {
+        if (shown.isEmpty()) {
+            if (loaded) toast(t("No songs to choose from.", "Keine Songs zur Auswahl."));
+            return;
+        }
+        showSong(shown.get(random.nextInt(shown.size())), true);
+    }
+
+    private void showSong(Song s, boolean isRandom) {
         LinearLayout v = new LinearLayout(this);
         v.setOrientation(LinearLayout.VERTICAL);
         v.setPadding(dp(20), dp(24), dp(20), dp(8));
@@ -335,25 +343,18 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams yp = new LinearLayout.LayoutParams(-1, dp(48));
         yp.topMargin = dp(16);
         v.addView(yt, yp);
-        LinearLayout pair = new LinearLayout(this);
         TextView ly = chip();
         ly.setText(t("Lyrics", "Songtext"));
         ly.setOnClickListener(x -> web(s.title + " " + s.artist + " lyrics"));
-        pair.addView(ly, new LinearLayout.LayoutParams(0, dp(48), 1));
-        TextView add = chip();
-        add.setText(t("Add to queue", "In Warteschlange"));
-        LinearLayout.LayoutParams ap = new LinearLayout.LayoutParams(0, dp(48), 1);
-        ap.leftMargin = dp(8);
-        pair.addView(add, ap);
-        LinearLayout.LayoutParams pp = new LinearLayout.LayoutParams(-1, -2);
-        pp.topMargin = dp(8);
-        v.addView(pair, pp);
-        final AlertDialog d = new AlertDialog.Builder(this).setView(scroll(v))
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, dp(48));
+        lp.topMargin = dp(8);
+        v.addView(ly, lp);
+        AlertDialog.Builder b = new AlertDialog.Builder(this).setView(scroll(v))
                 .setPositiveButton(t("Close", "Schließen"), null)
                 .setNeutralButton(favorites.contains(s.favKey) ? t("Remove favorite", "Favorit entfernen") : t("Add to favorites", "Als Favorit merken"),
-                        (x, w) -> toggleFavorite(s))
-                .create();
-        add.setOnClickListener(x -> { d.dismiss(); addToQueue(s); });
+                        (x, w) -> toggleFavorite(s));
+        if (isRandom) b.setNegativeButton(t("Another one", "Noch einer"), (x, w) -> randomSong());
+        AlertDialog d = b.create();
         d.show();
         if (d.getWindow() != null) d.getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
     }
@@ -537,95 +538,6 @@ public class MainActivity extends Activity {
                     String q = e.getText().toString().trim();
                     if (!q.isEmpty()) searchLyrics(q);
                 }).show();
-    }
-
-    private void updateQueue() {
-        queueChip.setText(t("Queue ", "Liste ") + queue.size());
-        queueChip.setTextColor(queue.isEmpty() ? TEXT : BG);
-        queueChip.setBackground(round(queue.isEmpty() ? CARD : ACCENT, 18));
-    }
-
-    private void saveQueue() {
-        prefs.edit().putString("queue", QueueItem.save(queue)).apply();
-        updateQueue();
-    }
-
-    private void addToQueue(final Song s) {
-        final EditText e = input(t("Singer (optional)", "Wer singt? (optional)"), "");
-        new AlertDialog.Builder(this).setTitle(s.title)
-                .setView(padded(e))
-                .setNegativeButton(t("Cancel", "Abbrechen"), null)
-                .setPositiveButton(t("Add to queue", "In Warteschlange"), (d, w) -> {
-                    queue.add(new QueueItem(s.number, s.title, s.artist, e.getText().toString().trim()));
-                    saveQueue();
-                    toast(t("Added at position ", "Hinzugefügt auf Platz ") + queue.size());
-                }).show();
-    }
-
-    private void showQueue() {
-        AlertDialog.Builder b = new AlertDialog.Builder(this)
-                .setTitle(t("Queue", "Warteschlange")).setPositiveButton(t("Close", "Schließen"), null);
-        if (queue.isEmpty()) {
-            b.setMessage(t("The queue is empty.\nLong-press a song to add it.",
-                    "Die Warteschlange ist leer.\nHalte einen Song gedrückt, um ihn hinzuzufügen.")).show();
-            return;
-        }
-        String[] rows = new String[queue.size()];
-        for (int i = 0; i < rows.length; i++) {
-            QueueItem q = queue.get(i);
-            rows[i] = q.number + "  " + q.title + (q.singer.isEmpty() ? "" : "\n" + q.singer);
-        }
-        b.setItems(rows, (d, i) -> queueActions(queue.get(i)))
-                .setNeutralButton(t("Clear all", "Alle löschen"), (d, w) -> confirmClearQueue())
-                .setNegativeButton(t("Start next", "Nächster Song"), (d, w) -> playNext()).show();
-    }
-
-    /** Zeigt die Nummer des ersten Songs gross an; er verlaesst die Liste erst mit "Done". */
-    private void playNext() {
-        if (queue.isEmpty()) return;
-        final QueueItem q = queue.get(0);
-        LinearLayout v = new LinearLayout(this);
-        v.setOrientation(LinearLayout.VERTICAL);
-        v.setPadding(dp(20), dp(24), dp(20), dp(8));
-        String[] lines = {q.singer, q.number, q.title, q.artist};
-        int[] sizes = {22, 60, 21, 16}, colors = {TEXT, ACCENT, TEXT, MUTED};
-        for (int i = 0; i < 4; i++) {
-            if (lines[i].isEmpty()) continue;
-            TextView x = text(lines[i], sizes[i], colors[i], i < 3);
-            x.setGravity(Gravity.CENTER);
-            v.addView(x);
-        }
-        AlertDialog d = new AlertDialog.Builder(this).setView(scroll(v))
-                .setNegativeButton(t("Back", "Zurück"), (x, w) -> showQueue())
-                .setPositiveButton(t("Done, next", "Fertig, weiter"), (x, w) -> {
-                    queue.remove(q);
-                    saveQueue();
-                    if (queue.isEmpty()) toast(t("The queue is finished.", "Die Warteschlange ist fertig."));
-                    else playNext();
-                }).create();
-        d.show();
-        if (d.getWindow() != null) d.getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-    }
-
-    private void queueActions(final QueueItem q) {
-        String[] a = {t("Move to top", "Ganz nach oben"), t("Move up", "Nach oben"),
-                t("Move down", "Nach unten"), t("Remove", "Entfernen")};
-        new AlertDialog.Builder(this).setTitle(q.number + "  " + q.title).setItems(a, (d, w) -> {
-            int i = queue.indexOf(q);
-            if (i < 0) return;
-            queue.remove(i);
-            if (w == 0) queue.add(0, q);
-            else if (w == 1) queue.add(Math.max(0, i - 1), q);
-            else if (w == 2) queue.add(Math.min(queue.size(), i + 1), q);
-            saveQueue();
-            showQueue();
-        }).show();
-    }
-
-    private void confirmClearQueue() {
-        new AlertDialog.Builder(this).setTitle(t("Clear the queue?", "Warteschlange leeren?"))
-                .setNegativeButton(t("Cancel", "Abbrechen"), null)
-                .setPositiveButton(t("Clear all", "Alle löschen"), (d, w) -> { queue.clear(); saveQueue(); }).show();
     }
 
     private void youtube(Song s) {
