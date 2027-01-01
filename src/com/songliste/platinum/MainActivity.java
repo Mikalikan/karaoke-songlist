@@ -22,6 +22,7 @@ import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.PopupMenu;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -73,6 +74,9 @@ public class MainActivity extends Activity {
     private final TextView[] fieldChips = new TextView[4];
     private boolean onlyFavorites, loaded;
 
+    private final List<QueueItem> queue = new ArrayList<>();
+    private TextView queueChip;
+
     private EditText search;
     private TextView device, count, sortChip, favChip, empty;
     private ListView list;
@@ -87,7 +91,9 @@ public class MainActivity extends Activity {
         family = Math.max(0, Math.min(FAMILIES.length - 1, prefs.getInt("family", 0)));
         sort = Math.max(0, Math.min(SORTS_EN.length - 1, prefs.getInt("sort", 0)));
         favorites = new HashSet<>(prefs.getStringSet("fav", Collections.<String>emptySet()));
+        queue.addAll(QueueItem.load(prefs.getString("queue", "[]")));
         buildUi();
+        updateQueue();
         load(true);
         checkUpdate(false);
     }
@@ -174,6 +180,10 @@ public class MainActivity extends Activity {
         menu.setGravity(Gravity.CENTER);
         menu.setContentDescription(t("Menu", "Menü"));
         menu.setOnClickListener(this::showMenu);
+        queueChip = chip();
+        queueChip.setContentDescription(t("Queue", "Warteschlange"));
+        queueChip.setOnClickListener(v -> showQueue());
+        top.addView(queueChip);
         top.addView(menu, new LinearLayout.LayoutParams(dp(48), dp(48)));
         root.addView(top);
 
@@ -254,6 +264,11 @@ public class MainActivity extends Activity {
         list.setDividerHeight(dp(6));
         list.setFastScrollEnabled(true);
         list.setAdapter(adapter);
+        list.setOnItemLongClickListener((p, v, pos, id) -> { addToQueue(shown.get(pos)); return true; });
+        empty.setOnClickListener(v -> {
+            String q = search.getText().toString().trim();
+            if (loaded && !q.isEmpty()) searchLyrics(q);
+        });
         list.setOnItemClickListener((p, v, pos, id) -> showSong(shown.get(pos)));
         root.addView(list, new LinearLayout.LayoutParams(-1, 0, 1));
         setContentView(root);
@@ -287,7 +302,7 @@ public class MainActivity extends Activity {
         empty.setVisibility(r.isEmpty() ? View.VISIBLE : View.GONE);
         empty.setText(!loaded ? t("Loading songs \u2026", "Songliste wird geladen \u2026")
                 : onlyFavorites && tokens.length == 0 ? t("No favorites yet.\nTap the star next to a song.", "Noch keine Favoriten.\nTippe bei einem Song auf den Stern.")
-                : t("No songs found.", "Kein Song gefunden."));
+                : t("No songs found.\nTap here to search the web for these lyrics.", "Kein Song gefunden.\nTippe hier, um diese Textzeile im Web zu suchen."));
     }
 
     private void toggleFavorite(Song s) {
@@ -320,11 +335,25 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams yp = new LinearLayout.LayoutParams(-1, dp(48));
         yp.topMargin = dp(16);
         v.addView(yt, yp);
-        AlertDialog d = new AlertDialog.Builder(this).setView(v)
+        LinearLayout pair = new LinearLayout(this);
+        TextView ly = chip();
+        ly.setText(t("Lyrics", "Songtext"));
+        ly.setOnClickListener(x -> web(s.title + " " + s.artist + " lyrics"));
+        pair.addView(ly, new LinearLayout.LayoutParams(0, dp(48), 1));
+        TextView add = chip();
+        add.setText(t("Add to queue", "In Warteschlange"));
+        LinearLayout.LayoutParams ap = new LinearLayout.LayoutParams(0, dp(48), 1);
+        ap.leftMargin = dp(8);
+        pair.addView(add, ap);
+        LinearLayout.LayoutParams pp = new LinearLayout.LayoutParams(-1, -2);
+        pp.topMargin = dp(8);
+        v.addView(pair, pp);
+        final AlertDialog d = new AlertDialog.Builder(this).setView(scroll(v))
                 .setPositiveButton(t("Close", "Schließen"), null)
                 .setNeutralButton(favorites.contains(s.favKey) ? t("Remove favorite", "Favorit entfernen") : t("Add to favorites", "Als Favorit merken"),
                         (x, w) -> toggleFavorite(s))
                 .create();
+        add.setOnClickListener(x -> { d.dismiss(); addToQueue(s); });
         d.show();
         if (d.getWindow() != null) d.getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
     }
@@ -353,6 +382,7 @@ public class MainActivity extends Activity {
 
     private void showMenu(View anchor) {
         PopupMenu m = new PopupMenu(this, anchor);
+        m.getMenu().add(0, 7, 0, t("Find a song by lyrics", "Song über Textzeile finden"));
         m.getMenu().add(0, 1, 0, t("Choose device", "Gerät wählen"));
         m.getMenu().add(0, 2, 1, t("Import your own list (CSV)", "Eigene Liste importieren (CSV)"));
         if (!imported.isEmpty()) m.getMenu().add(0, 3, 2, t("Remove imported list", "Importierte Liste entfernen"));
@@ -362,6 +392,7 @@ public class MainActivity extends Activity {
         m.setOnMenuItemClickListener(it -> {
             switch (it.getItemId()) {
                 case 1: chooseDevice(); break;
+                case 7: askLyrics(); break;
                 case 2: pickFile(); break;
                 case 3: confirmRemoveImport(); break;
                 case 5: checkUpdate(true); break;
@@ -387,14 +418,14 @@ public class MainActivity extends Activity {
                 + "Songs with a volume only play if that volume is installed. "
                 + "Songs from the general list are not available on every device.\n\n"
                 + "Import your own lists as CSV or text, one song per line:\nnumber;title;artist\n\n"
-                + "Searching works offline. The app only contacts GitHub at startup to check for updates.",
+                + "Searching works offline. At startup the app contacts GitHub to check for updates. YouTube and lyrics open in other apps.",
                 "Inoffizielle Songliste für Platinum-Karaoke-Geräte.\n\n"
                 + "Enthalten sind die Volume-Listen deines Geräts (Stand: Januar 2027) und die Platinum-Gesamtliste, "
                 + "ergänzt um Songs aus einem GitHub-Projekt (jimcan/platinum_karaoke_digital_songbook).\n\n"
                 + "Songs mit Volume laufen nur, wenn dieses Volume installiert ist. "
                 + "Songs aus der Gesamtliste sind nicht auf jedem Gerät vorhanden.\n\n"
                 + "Eigene Listen importierst du als CSV- oder Textdatei, eine Zeile pro Song:\nNummer;Titel;Interpret\n\n"
-                + "Die Suche funktioniert offline. Die App kontaktiert nur beim Start GitHub, um nach Updates zu suchen."))
+                + "Die Suche funktioniert offline. Beim Start kontaktiert die App GitHub, um nach Updates zu suchen. YouTube und Songtexte öffnen sich in anderen Apps."))
                 .setPositiveButton("OK", null).show();
     }
 
@@ -467,6 +498,134 @@ public class MainActivity extends Activity {
     private void open(String url) {
         try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url))); }
         catch (android.content.ActivityNotFoundException e) { toast(t("No app can open this link.", "Keine App kann diesen Link öffnen.")); }
+    }
+
+    private void web(String q) { open("https://www.google.com/search?q=" + Uri.encode(q)); }
+
+    private void searchLyrics(String line) { web("\"" + line.replace("\"", "") + "\" song lyrics"); }
+
+    private View scroll(View v) {
+        ScrollView s = new ScrollView(this);
+        s.addView(v);
+        return s;
+    }
+
+    private EditText input(String hint, String value) {
+        EditText e = new EditText(this);
+        e.setHint(hint);
+        e.setText(value);
+        e.setSelection(value.length());
+        e.setSingleLine(true);
+        return e;
+    }
+
+    private View padded(View v) {
+        LinearLayout l = new LinearLayout(this);
+        l.setPadding(dp(22), dp(8), dp(22), 0);
+        l.addView(v, new LinearLayout.LayoutParams(-1, -2));
+        return l;
+    }
+
+    private void askLyrics() {
+        final EditText e = input(t("Type a line you remember", "Textzeile eingeben"), "");
+        new AlertDialog.Builder(this).setTitle(t("Find a song by lyrics", "Song über Textzeile finden"))
+                .setMessage(t("Opens a web search. Then search the title here to get its number.",
+                        "Öffnet eine Websuche. Suche den Titel danach hier, um die Nummer zu finden."))
+                .setView(padded(e))
+                .setNegativeButton(t("Cancel", "Abbrechen"), null)
+                .setPositiveButton(t("Search", "Suchen"), (d, w) -> {
+                    String q = e.getText().toString().trim();
+                    if (!q.isEmpty()) searchLyrics(q);
+                }).show();
+    }
+
+    private void updateQueue() {
+        queueChip.setText(t("Queue ", "Liste ") + queue.size());
+        queueChip.setTextColor(queue.isEmpty() ? TEXT : BG);
+        queueChip.setBackground(round(queue.isEmpty() ? CARD : ACCENT, 18));
+    }
+
+    private void saveQueue() {
+        prefs.edit().putString("queue", QueueItem.save(queue)).apply();
+        updateQueue();
+    }
+
+    private void addToQueue(final Song s) {
+        final EditText e = input(t("Singer (optional)", "Wer singt? (optional)"), "");
+        new AlertDialog.Builder(this).setTitle(s.title)
+                .setView(padded(e))
+                .setNegativeButton(t("Cancel", "Abbrechen"), null)
+                .setPositiveButton(t("Add to queue", "In Warteschlange"), (d, w) -> {
+                    queue.add(new QueueItem(s.number, s.title, s.artist, e.getText().toString().trim()));
+                    saveQueue();
+                    toast(t("Added at position ", "Hinzugefügt auf Platz ") + queue.size());
+                }).show();
+    }
+
+    private void showQueue() {
+        AlertDialog.Builder b = new AlertDialog.Builder(this)
+                .setTitle(t("Queue", "Warteschlange")).setPositiveButton(t("Close", "Schließen"), null);
+        if (queue.isEmpty()) {
+            b.setMessage(t("The queue is empty.\nLong-press a song to add it.",
+                    "Die Warteschlange ist leer.\nHalte einen Song gedrückt, um ihn hinzuzufügen.")).show();
+            return;
+        }
+        String[] rows = new String[queue.size()];
+        for (int i = 0; i < rows.length; i++) {
+            QueueItem q = queue.get(i);
+            rows[i] = q.number + "  " + q.title + (q.singer.isEmpty() ? "" : "\n" + q.singer);
+        }
+        b.setItems(rows, (d, i) -> queueActions(queue.get(i)))
+                .setNeutralButton(t("Clear all", "Alle löschen"), (d, w) -> confirmClearQueue())
+                .setNegativeButton(t("Start next", "Nächster Song"), (d, w) -> playNext()).show();
+    }
+
+    /** Zeigt die Nummer des ersten Songs gross an; er verlaesst die Liste erst mit "Done". */
+    private void playNext() {
+        if (queue.isEmpty()) return;
+        final QueueItem q = queue.get(0);
+        LinearLayout v = new LinearLayout(this);
+        v.setOrientation(LinearLayout.VERTICAL);
+        v.setPadding(dp(20), dp(24), dp(20), dp(8));
+        String[] lines = {q.singer, q.number, q.title, q.artist};
+        int[] sizes = {22, 60, 21, 16}, colors = {TEXT, ACCENT, TEXT, MUTED};
+        for (int i = 0; i < 4; i++) {
+            if (lines[i].isEmpty()) continue;
+            TextView x = text(lines[i], sizes[i], colors[i], i < 3);
+            x.setGravity(Gravity.CENTER);
+            v.addView(x);
+        }
+        AlertDialog d = new AlertDialog.Builder(this).setView(scroll(v))
+                .setNegativeButton(t("Back", "Zurück"), (x, w) -> showQueue())
+                .setPositiveButton(t("Done, next", "Fertig, weiter"), (x, w) -> {
+                    queue.remove(q);
+                    saveQueue();
+                    if (queue.isEmpty()) toast(t("The queue is finished.", "Die Warteschlange ist fertig."));
+                    else playNext();
+                }).create();
+        d.show();
+        if (d.getWindow() != null) d.getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+    }
+
+    private void queueActions(final QueueItem q) {
+        String[] a = {t("Move to top", "Ganz nach oben"), t("Move up", "Nach oben"),
+                t("Move down", "Nach unten"), t("Remove", "Entfernen")};
+        new AlertDialog.Builder(this).setTitle(q.number + "  " + q.title).setItems(a, (d, w) -> {
+            int i = queue.indexOf(q);
+            if (i < 0) return;
+            queue.remove(i);
+            if (w == 0) queue.add(0, q);
+            else if (w == 1) queue.add(Math.max(0, i - 1), q);
+            else if (w == 2) queue.add(Math.min(queue.size(), i + 1), q);
+            saveQueue();
+            showQueue();
+        }).show();
+    }
+
+    private void confirmClearQueue() {
+        new AlertDialog.Builder(this).setTitle(t("Clear the queue?", "Warteschlange leeren?"))
+                .setNegativeButton(t("Cancel", "Abbrechen"), null)
+                .setPositiveButton(t("Clear all", "Alle löschen"), (d, w) -> { queue.clear(); saveQueue(); }).show();
     }
 
     private void youtube(Song s) {

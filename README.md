@@ -7,6 +7,8 @@ Fast, lightweight Android songbook for Platinum Karaoke devices (KS, Junior and 
 - About 25,000 song numbers, searchable offline
 - Search by title, artist or number; title matches come first
 - YouTube shortcut for every song
+- Queue with singer names
+- Lyrics lookup and find-by-lyrics in the browser
 - Favorites, sorting, CSV import (`number;title;artist`)
 - English (default) and German
 - Checks GitHub Releases for updates at startup
