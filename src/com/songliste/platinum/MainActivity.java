@@ -274,14 +274,21 @@ public class MainActivity extends Activity {
         list = new ListView(this);
         list.setDivider(null);
         list.setDividerHeight(dp(6));
-        list.setFastScrollEnabled(true);
+        list.setVerticalScrollBarEnabled(false);
         list.setAdapter(adapter);
         empty.setOnClickListener(v -> {
             String q = search.getText().toString().trim();
             if (loaded && !q.isEmpty()) searchLyrics(q);
         });
         list.setOnItemClickListener((p, v, pos, id) -> showSong(shown.get(pos), false));
-        root.addView(list, new LinearLayout.LayoutParams(-1, 0, 1));
+        // Eigene Leiste neben der Liste: die von Android verdeckt den Favoritenstern
+        LinearLayout content = new LinearLayout(this);
+        content.addView(list, new LinearLayout.LayoutParams(0, -1, 1));
+        content.addView(new ScrollHandle(this, list), new LinearLayout.LayoutParams(dp(24), -1));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, 0, 1);
+        lp.rightMargin = -dp(12);
+        root.setClipToPadding(false);
+        root.addView(content, lp);
         setContentView(root);
         list.requestFocus();
     }
