@@ -50,6 +50,8 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Random;
 import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 public class MainActivity extends Activity {
     private static final int BG = 0xFF14121F, CARD = 0xFF211D33, ACCENT = 0xFFFFC53D,
@@ -76,6 +78,8 @@ public class MainActivity extends Activity {
     private boolean onlyFavorites, loaded;
 
     private final Random random = new Random();
+    private final ExecutorService searcher = Executors.newSingleThreadExecutor();
+    private volatile int searchRun;
 
     private EditText search;
     private TextView device, count, sortChip, favChip, empty;
@@ -94,7 +98,6 @@ public class MainActivity extends Activity {
         prefs.edit().remove("queue").apply();
         buildUi();
         load(true);
-        checkUpdate(false);
     }
 
     /** Laedt nur die Liste des gewaehlten Geraets, im Hintergrund. */
@@ -123,12 +126,14 @@ public class MainActivity extends Activity {
                 }
             }
             runOnUiThread(() -> {
+                if (isDestroyed()) return;
                 if (first) imported.addAll(b);
                 if (fam != family) return;
                 bundled = a;
                 loaded = true;
                 rebuild();
                 if (first && !prefs.contains("family")) chooseDevice();
+                if (first) checkUpdate(false);
             });
         }).start();
     }
@@ -155,6 +160,13 @@ public class MainActivity extends Activity {
         });
         master = all;
         refresh();
+    }
+
+    @Override
+    protected void onDestroy() {
+        searchRun++;
+        searcher.shutdown();
+        super.onDestroy();
     }
 
     private void buildUi() {
@@ -275,16 +287,27 @@ public class MainActivity extends Activity {
     }
 
     private void refresh() {
-        String q = Song.fold(search.getText().toString());
-        String[] tokens = q.isEmpty() ? new String[0] : q.split(" ");
-        List<Song> r = master;
-        if (onlyFavorites) {
-            r = new ArrayList<>();
-            for (Song s : master) if (favorites.contains(s.favKey)) r.add(s);
+        final String q = Song.fold(search.getText().toString());
+        final String[] tokens = q.isEmpty() ? new String[0] : q.split(" ");
+        final int run = ++searchRun;
+        if (tokens.length == 0 && !onlyFavorites) show(master, tokens);
+        else {
+            // Im Hintergrund suchen, damit das Tippen auch auf langsamen Geraeten nicht stockt
+            final List<Song> source = master;
+            final Set<String> fav = onlyFavorites ? new HashSet<>(favorites) : null;
+            final int f = field;
+            searcher.execute(() -> {
+                if (run != searchRun) return;
+                List<Song> r = source;
+                if (fav != null) {
+                    r = new ArrayList<>();
+                    for (Song s : source) if (fav.contains(s.favKey())) r.add(s);
+                }
+                if (tokens.length > 0) r = Song.search(r, q, tokens, f);
+                final List<Song> result = r;
+                runOnUiThread(() -> { if (run == searchRun) show(result, tokens); });
+            });
         }
-        if (tokens.length > 0) r = Song.search(r, q, tokens, field);
-        shown = r;
-        adapter.notifyDataSetChanged();
 
         for (int i = 0; i < 4; i++) {
             fieldChips[i].setTextColor(i == field ? BG : TEXT);
@@ -297,6 +320,11 @@ public class MainActivity extends Activity {
         favChip.setText((onlyFavorites ? "\u2605" : "\u2606") + t(" Favorites", " Favoriten"));
         favChip.setTextColor(onlyFavorites ? BG : TEXT);
         favChip.setBackground(round(onlyFavorites ? ACCENT : CARD, 18));
+    }
+
+    private void show(List<Song> r, String[] tokens) {
+        shown = r;
+        adapter.notifyDataSetChanged();
         count.setText(loaded ? r.size() + (r.size() == 1 ? " Song" : " Songs") : "");
         empty.setVisibility(r.isEmpty() ? View.VISIBLE : View.GONE);
         empty.setText(!loaded ? t("Loading songs \u2026", "Songliste wird geladen \u2026")
@@ -305,7 +333,7 @@ public class MainActivity extends Activity {
     }
 
     private void toggleFavorite(Song s) {
-        if (!favorites.remove(s.favKey)) favorites.add(s.favKey);
+        if (!favorites.remove(s.favKey())) favorites.add(s.favKey());
         prefs.edit().putStringSet("fav", new HashSet<>(favorites)).apply();
         if (onlyFavorites) refresh(); else adapter.notifyDataSetChanged();
     }
@@ -351,7 +379,7 @@ public class MainActivity extends Activity {
         v.addView(ly, lp);
         AlertDialog.Builder b = new AlertDialog.Builder(this).setView(scroll(v))
                 .setPositiveButton(t("Close", "Schließen"), null)
-                .setNeutralButton(favorites.contains(s.favKey) ? t("Remove favorite", "Favorit entfernen") : t("Add to favorites", "Als Favorit merken"),
+                .setNeutralButton(favorites.contains(s.favKey()) ? t("Remove favorite", "Favorit entfernen") : t("Add to favorites", "Als Favorit merken"),
                         (x, w) -> toggleFavorite(s));
         if (isRandom) b.setNegativeButton(t("Another one", "Noch einer"), (x, w) -> randomSong());
         AlertDialog d = b.create();
@@ -464,6 +492,7 @@ public class MainActivity extends Activity {
                     out.write(text.getBytes(StandardCharsets.UTF_8));
                 }
                 runOnUiThread(() -> {
+                    if (isDestroyed()) return;
                     imported.clear();
                     imported.addAll(songs);
                     rebuild();
@@ -566,7 +595,7 @@ public class MainActivity extends Activity {
                 final String url = link, mine = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
                 final boolean newer = Version.newer(tag, mine);
                 runOnUiThread(() -> {
-                    if (isFinishing()) return;
+                    if (isFinishing() || isDestroyed()) return;
                     if (newer && (manual || !tag.equals(prefs.getString("skip", "")))) {
                         new AlertDialog.Builder(this).setTitle(t("Update available", "Update verfügbar"))
                                 .setMessage(t("Version " + tag + " is available. You have " + mine + ".",
@@ -656,9 +685,9 @@ public class MainActivity extends Activity {
             ((TextView) row.getChildAt(0)).setText(s.number);
             LinearLayout mid = (LinearLayout) row.getChildAt(1);
             ((TextView) mid.getChildAt(0)).setText(s.title);
-            ((TextView) mid.getChildAt(1)).setText(s.subtitle);
+            ((TextView) mid.getChildAt(1)).setText(s.subtitle());
             TextView star = (TextView) row.getChildAt(3);
-            boolean fav = favorites.contains(s.favKey);
+            boolean fav = favorites.contains(s.favKey());
             star.setText(fav ? "\u2605" : "\u2606");
             star.setContentDescription(fav ? t("Remove favorite", "Favorit entfernen") : t("Add to favorites", "Als Favorit merken"));
             star.setTag(s);

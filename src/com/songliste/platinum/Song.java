@@ -11,8 +11,8 @@ final class Song {
     final String number, title, artist, titleKey, artistKey;
     /** Benoetigtes Volume; null bei importierten Songs. */
     final String volume;
-    /** Zweite Zeile und Favoriten-Schluessel, einmal erzeugt, damit beim Scrollen nichts neu gebaut wird. */
-    final String subtitle, favKey;
+    /** Erst bei Bedarf erzeugt: nur sichtbare Songs brauchen diese Texte. */
+    private String subtitle, favKey;
     final int num, vol;
 
     Song(String number, String title, String artist, String volume, String titleKey, String artistKey) {
@@ -33,9 +33,27 @@ final class Song {
             }
         }
         vol = v;
-        String tag = volume == null ? german ? "eigene Liste" : "your list" : volume.equals("Werk") ? german ? "Gesamtliste" : "general list" : "Vol. " + volume;
-        subtitle = artist.isEmpty() ? tag : artist + "  \u00B7  " + tag;
-        favKey = number + "|" + titleKey;
+    }
+
+    private static final java.util.concurrent.ConcurrentHashMap<String, String> VOLUMES = new java.util.concurrent.ConcurrentHashMap<>();
+
+    private static String volume(String v) {
+        String old = VOLUMES.putIfAbsent(v, v);
+        return old == null ? v : old;
+    }
+
+    String subtitle() {
+        if (subtitle == null) {
+            String tag = volume == null ? german ? "eigene Liste" : "your list"
+                    : volume.equals("Werk") ? german ? "Gesamtliste" : "general list" : "Vol. " + volume;
+            subtitle = artist.isEmpty() ? tag : artist + "  \u00B7  " + tag;
+        }
+        return subtitle;
+    }
+
+    String favKey() {
+        if (favKey == null) favKey = number + "|" + titleKey;
+        return favKey;
     }
 
     /** Eine Zeile der mitgelieferten Liste; Suchschluessel sind schon beim Bauen berechnet. */
@@ -44,17 +62,17 @@ final class Song {
                 d = line.indexOf('\t', c + 1), e = line.indexOf('\t', d + 1);
         if (e < 0) return null;
         return new Song(line.substring(0, a), line.substring(a + 1, b), line.substring(b + 1, c),
-                line.substring(c + 1, d), line.substring(d + 1, e), line.substring(e + 1));
+                volume(line.substring(c + 1, d)), line.substring(d + 1, e), line.substring(e + 1));
     }
 
     /**
      * Trefferguete, 0 = beste, -1 = kein Treffer. Der Titel zaehlt mehr als der Interpret.
      * field: 0 alles, 1 Titel, 2 Interpret, 3 Nummer
      */
-    private int rank(String q, String[] tokens, int field) {
+    private int rank(String q, String[] tokens, int field, int wanted) {
         if (field == 3 || field == 0) {
-            if (tokens.length == 1 && startsWithNumber(q) && isNumber(q)) {
-                if (num == parse(q)) return 0;
+            if (wanted >= 0 && startsWithNumber(q)) {
+                if (num == wanted) return 0;
                 if (field == 3) return 1;
             } else if (field == 3) return -1;
         }
@@ -88,8 +106,9 @@ final class Song {
     static List<Song> search(List<Song> songs, String q, String[] tokens, int field) {
         List<List<Song>> levels = new ArrayList<>();
         for (int i = 0; i < 12; i++) levels.add(new ArrayList<Song>());
+        int wanted = tokens.length == 1 && isNumber(q) ? Integer.parseInt(q) : -1;
         for (Song s : songs) {
-            int r = s.rank(q, tokens, field);
+            int r = s.rank(q, tokens, field, wanted);
             if (r >= 0) levels.get(r).add(s);
         }
         List<Song> out = new ArrayList<>();
@@ -101,8 +120,6 @@ final class Song {
         for (int i = 0; i < s.length(); i++) if (s.charAt(i) < '0' || s.charAt(i) > '9') return false;
         return s.length() > 0 && s.length() < 9;
     }
-
-    private static int parse(String s) { return Integer.parseInt(s); }
 
     /** "0513" im Songbuch und "513" sind dieselbe Nummer. */
     private boolean startsWithNumber(String t) {
