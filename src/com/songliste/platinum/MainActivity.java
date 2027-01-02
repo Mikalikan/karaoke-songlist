@@ -18,6 +18,7 @@ import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.widget.BaseAdapter;
 import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ListView;
@@ -48,6 +49,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Random;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
@@ -75,7 +77,7 @@ public class MainActivity extends Activity {
     private Set<String> favorites = new HashSet<>();
     private int family, sort, field;
     private final TextView[] fieldChips = new TextView[4];
-    private boolean onlyFavorites, loaded;
+    private boolean onlyFavorites, loaded, ranked;
 
     private final Random random = new Random();
     private final ExecutorService searcher = Executors.newSingleThreadExecutor();
@@ -284,11 +286,23 @@ public class MainActivity extends Activity {
         // Eigene Leiste neben der Liste: die von Android verdeckt den Favoritenstern
         LinearLayout content = new LinearLayout(this);
         content.addView(list, new LinearLayout.LayoutParams(0, -1, 1));
-        content.addView(new ScrollHandle(this, list), new LinearLayout.LayoutParams(dp(24), -1));
+        TextView bubble = text("", 26, BG, true);
+        bubble.setGravity(Gravity.CENTER);
+        bubble.setMinWidth(dp(56));
+        bubble.setPadding(dp(14), 0, dp(14), 0);
+        bubble.setBackground(round(ACCENT, 16));
+        bubble.setVisibility(View.GONE);
+        content.addView(new ScrollHandle(this, list, bubble, this::scrollLabel), new LinearLayout.LayoutParams(dp(24), -1));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, 0, 1);
         lp.rightMargin = -dp(12);
         root.setClipToPadding(false);
-        root.addView(content, lp);
+        // Die Blase liegt ueber der Liste und nimmt keine Beruehrungen an
+        FrameLayout layers = new FrameLayout(this);
+        layers.addView(content, new FrameLayout.LayoutParams(-1, -1));
+        FrameLayout.LayoutParams bl = new FrameLayout.LayoutParams(-2, dp(52), Gravity.TOP | Gravity.END);
+        bl.rightMargin = dp(32);
+        layers.addView(bubble, bl);
+        root.addView(layers, lp);
         setContentView(root);
         list.requestFocus();
     }
@@ -329,7 +343,18 @@ public class MainActivity extends Activity {
         favChip.setBackground(round(onlyFavorites ? ACCENT : CARD, 18));
     }
 
+    /** Text der Blase beim Scrollen, passend zur Sortierung; null, wenn nach Trefferguete geordnet ist. */
+    private String scrollLabel(int pos) {
+        if (ranked || pos < 0 || pos >= shown.size()) return null;
+        Song s = shown.get(pos);
+        if (sort == 2) return s.number;
+        if (sort == 3) return s.vol > 0 ? "Vol. " + s.vol : "\u2013";
+        String k = sort == 1 ? s.artistKey : s.titleKey;
+        return k.isEmpty() || !Character.isLetter(k.charAt(0)) ? "#" : k.substring(0, 1).toUpperCase(Locale.ROOT);
+    }
+
     private void show(List<Song> r, String[] tokens) {
+        ranked = tokens.length > 0;
         shown = r;
         adapter.notifyDataSetChanged();
         count.setText(loaded ? r.size() + (r.size() == 1 ? " Song" : " Songs") : "");
